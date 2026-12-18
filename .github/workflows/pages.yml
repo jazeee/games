@@ -1,0 +1,68 @@
+name: Publish arcade
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arcade-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jazeee/the-beast-within
+          ref: main
+          path: game
+          persist-credentials: false
+      - id: version
+        run: |
+          git -C game rev-parse HEAD > site/game-version.txt
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && curl -fsS --max-time 15 https://games.jazeee.com/game-version.txt | cmp -s - site/game-version.txt; then
+            exit 0
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.publish == 'true'
+        with:
+          node-version: 24
+      - if: steps.version.outputs.publish == 'true'
+        run: |
+          cd game
+          npm ci
+          npm run build
+          cp CREDITS.md dist/credits.txt
+          for font in pirata-one silkscreen; do
+            cp "node_modules/@fontsource/$font/LICENSE" "dist/$font-license.txt"
+          done
+          mv dist ../site/the-beast-within
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.version.outputs.publish == 'true'
+        with:
+          path: site
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
